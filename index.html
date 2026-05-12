@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh Relay Capacity — How many users does a €4 Hetzner VPS hold?</title>
+<meta name="description" content="Interactive capacity estimator for a coturn + signaling + token-server stack on a small Hetzner VPS, sized for a portfolio of GitHub Pages rootless apps.">
+<meta name="author" content="Florin Bădiță">
+<meta property="og:title" content="Mesh Relay Capacity Estimator">
+<meta property="og:description" content="How many concurrent users a €4 Hetzner CX22 can hold when it's the relay behind 50 rootless GitHub Pages apps.">
+<meta property="og:type" content="website">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#calc">Skip to estimator</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true">⌬</span><span class="brand-text">Mesh Relay Capacity</span></a>
+    <nav class="site-nav">
+      <a href="#calc">Estimator</a>
+      <a href="#model">Model</a>
+      <a href="#sources">Sources</a>
+      <a href="#upgrade">Upgrade path</a>
+      <a href="https://github.com/baditaflorin/mesh-relay-capacity" rel="noopener">GitHub</a>
+    </nav>
+    <button id="theme-toggle" type="button" aria-label="Toggle light/dark mode">◐</button>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section class="hero">
+  <p class="eyebrow">A rootless estimator · v0.1</p>
+  <h1>How many users does a €4 VPS hold?</h1>
+  <p class="lede">
+    You run ~50 GitHub Pages apps. They P2P-connect via WebRTC but lean on a tiny relay
+    stack (coturn + Node signaling + a TURN-credential issuer) on a single Hetzner CX22.
+    This page tells you when that breaks, why, and what to do about it.
+  </p>
+  <p class="meta">
+    All numbers derived from Hetzner's published specs and coturn's documented behavior.
+    The model is in <a href="https://github.com/baditaflorin/mesh-relay-capacity/blob/main/app.js" rel="noopener">app.js</a>.
+    Sliders run entirely in your browser — nothing is sent anywhere.
+  </p>
+</section>
+
+<section id="calc" class="calc">
+
+<h2>Estimator</h2>
+
+<div class="grid">
+
+  <fieldset class="card">
+    <legend>VPS plan</legend>
+    <label class="row">
+      <span>Hetzner plan</span>
+      <select id="plan">
+        <option value="cx22" selected>CX22 — 2 vCPU shared / 4 GB / 20 TB · €3.79/mo</option>
+        <option value="cx32">CX32 — 4 vCPU shared / 8 GB / 20 TB · €6.80/mo</option>
+        <option value="cpx22">CPX22 — 2 vCPU AMD dedicated / 4 GB / 20 TB · €5.99/mo</option>
+        <option value="custom">Custom…</option>
+      </select>
+    </label>
+    <div id="custom-fields" hidden>
+      <label class="row"><span>vCPUs</span><input type="number" id="vcpu" min="1" max="64" value="2"></label>
+      <label class="row"><span>RAM (GB)</span><input type="number" id="ram" min="1" max="512" value="4"></label>
+      <label class="row"><span>Monthly egress (TB)</span><input type="number" id="egress" min="1" max="200" value="20"></label>
+      <label class="row"><span>Monthly price (€)</span><input type="number" id="price" min="0" step="0.01" value="3.79"></label>
+    </div>
+    <label class="row">
+      <span>File-descriptor limit</span>
+      <select id="fdlimit">
+        <option value="1024">1,024 (Ubuntu default — fix this!)</option>
+        <option value="65536" selected>65,536 (sensible)</option>
+        <option value="1048576">1,048,576 (LimitNOFILE in systemd)</option>
+      </select>
+    </label>
+  </fieldset>
+
+  <fieldset class="card">
+    <legend>Workload mix at peak</legend>
+    <label class="row"><span>Apps using this relay</span><input type="number" id="apps" min="1" max="500" value="50"></label>
+    <label class="row"><span>Peak concurrent sessions</span><input type="range" id="sessions" min="1" max="2000" value="200"><output id="sessionsOut">200</output></label>
+    <label class="row"><span>Avg participants / session</span><input type="number" id="parts" min="2" max="200" value="4"></label>
+
+    <p class="hint">Session-type mix (auto-normalized to 100%):</p>
+    <label class="row"><span>Text / CRDT (Yjs)</span><input type="range" id="mixText"   min="0" max="100" value="70"><output id="mixTextOut">70%</output></label>
+    <label class="row"><span>Audio call</span>     <input type="range" id="mixAudio"  min="0" max="100" value="15"><output id="mixAudioOut">15%</output></label>
+    <label class="row"><span>Video (~500 kbps)</span><input type="range" id="mixVideo"  min="0" max="100" value="12"><output id="mixVideoOut">12%</output></label>
+    <label class="row"><span>Video HD (~1.5 Mbps)</span><input type="range" id="mixVideoHD" min="0" max="100" value="3"><output id="mixVideoHDOut">3%</output></label>
+  </fieldset>
+
+  <fieldset class="card">
+    <legend>Audience &amp; usage</legend>
+    <label class="row">
+      <span>Audience NAT profile</span>
+      <select id="nat">
+        <option value="0.10">Mostly residential — ~10% need TURN</option>
+        <option value="0.25" selected>Mixed home + office — ~25%</option>
+        <option value="0.50">Mostly corporate / symmetric NAT — ~50%</option>
+        <option value="0.75">Mobile carrier heavy — ~75%</option>
+      </select>
+    </label>
+    <label class="row"><span>Peak hours / day</span><input type="number" id="peakHours" min="0.25" max="24" step="0.25" value="3"></label>
+    <label class="row"><span>Active days / month</span><input type="number" id="activeDays" min="1" max="31" value="25"></label>
+    <label class="row"><span>Avg session length (min)</span><input type="number" id="sessionLen" min="1" max="600" value="30"></label>
+  </fieldset>
+
+  <fieldset class="card">
+    <legend>Quick scenarios</legend>
+    <p class="hint">Click a preset to load it into the form.</p>
+    <div class="presets">
+      <button type="button" data-preset="daily">Day-to-day mix</button>
+      <button type="button" data-preset="workshop">Big workshop day</button>
+      <button type="button" data-preset="qa">Conference Q&amp;A surge</button>
+      <button type="button" data-preset="video">Video-heavy room</button>
+      <button type="button" data-preset="stress">Stress test</button>
+    </div>
+  </fieldset>
+
+</div>
+
+<section class="results">
+  <h3>Estimated capacity</h3>
+
+  <div class="result-grid">
+    <div class="result-card" id="bottleneckCard">
+      <p class="result-label">Limiting factor</p>
+      <p class="result-value" id="bottleneck">—</p>
+      <p class="result-detail" id="bottleneckDetail">—</p>
+    </div>
+    <div class="result-card">
+      <p class="result-label">Peak egress at this load</p>
+      <p class="result-value"><span id="peakMbps">—</span> <small>Mbps</small></p>
+      <p class="result-detail">Budget: <span id="budgetMbps">62</span> Mbps sustained · headroom <span id="headroom">—</span></p>
+    </div>
+    <div class="result-card">
+      <p class="result-label">Monthly egress projection</p>
+      <p class="result-value"><span id="monthlyTB">—</span> <small>TB / 20 TB</small></p>
+      <p class="result-detail" id="overage">—</p>
+    </div>
+    <div class="result-card">
+      <p class="result-label">Concurrent TURN-relayed sessions</p>
+      <p class="result-value"><span id="relayed">—</span></p>
+      <p class="result-detail" id="relayedDetail">—</p>
+    </div>
+    <div class="result-card">
+      <p class="result-label">Concurrent signaling peers</p>
+      <p class="result-value"><span id="peers">—</span></p>
+      <p class="result-detail">Estimated ceiling: <span id="peerCeil">—</span></p>
+    </div>
+    <div class="result-card">
+      <p class="result-label">Monthly cost estimate</p>
+      <p class="result-value">€<span id="costMo">—</span></p>
+      <p class="result-detail" id="costDetail">—</p>
+    </div>
+  </div>
+
+  <h3>Ceilings, in the order they bite</h3>
+  <table class="ceilings">
+    <thead><tr><th>Ceiling</th><th>Limit</th><th>At current load</th><th>Status</th></tr></thead>
+    <tbody id="ceilingsBody"></tbody>
+  </table>
+
+  <details class="raw">
+    <summary>Show the raw numbers powering this result</summary>
+    <pre id="rawJson">—</pre>
+  </details>
+</section>
+
+</section>
+
+<section id="model">
+<h2>The model in one page</h2>
+
+<p>The relay stack is three small services co-located on one VPS:</p>
+<ol>
+  <li><strong>coturn</strong> — TURN/STUN relay. Only 10–25% of WebRTC sessions actually need TURN on home networks; the rest go direct peer-to-peer. Corporate / symmetric-NAT audiences push that up to 50%+.</li>
+  <li><strong>signaling-server</strong> (Node.js + <code>ws</code>) — y-webrtc peer announcements, SDP/ICE blobs.</li>
+  <li><strong>turn-token-server</strong> — issues short-lived HMAC-signed TURN credentials. ~1 request per user per hour.</li>
+</ol>
+
+<p>The four ceilings, ranked by which one will actually bite first for a 50-app portfolio:</p>
+
+<ol>
+  <li><strong>Egress bandwidth.</strong> The 20 TB / month quota = 62 Mbps sustained. Every byte relayed through coturn from peer A to peer B counts as 1 byte of egress. A bidirectional X-kbps session costs the VPS 2X kbps of egress. Text/CRDT is negligible (~1–5 kbps); HD video is ruinous (~3 Mbps relayed).</li>
+  <li><strong>File descriptors.</strong> Each TURN allocation consumes ≥1 fd. Ubuntu's default <code>ulimit -n</code> is 1024 — this is the single most common ops bug. Fix with <code>LimitNOFILE=1048576</code> in the systemd unit, <code>fs.file-max</code> in sysctl, and matching <code>/etc/security/limits.conf</code>.</li>
+  <li><strong>coturn CPU.</strong> ~3,000–6,000 concurrent TURN allocations per CPU; ~tens of thousands for STUN-only. On a 2-vCPU box this is well above what bandwidth allows for anything richer than text.</li>
+  <li><strong>Node signaling RAM.</strong> A single Node <code>ws</code> process holds 20k–50k idle WebSockets on 4 GB. Won't be your problem at this scale — but if it is, scale horizontally with sticky hash routing on room name.</li>
+</ol>
+
+<p>Things this model does <em>not</em> account for:</p>
+<ul>
+  <li>Direct P2P sessions that bypass the relay (these cost the VPS zero egress — the model treats only the <em>relayed</em> fraction as costing bandwidth).</li>
+  <li>DDoS or STUN spray from the open internet (real but episodic). Use coturn's <code>total-quota</code> and <code>user-quota</code> directives plus a per-session <code>max-bps</code>.</li>
+  <li>TLS handshake CPU overhead for huge connection storms. Negligible at steady state.</li>
+  <li>Disk I/O. Logging is the only writer; you'll never come close.</li>
+</ul>
+</section>
+
+<section id="sources">
+<h2>Sources for every constant in this calculator</h2>
+
+<dl class="sources">
+  <dt>20 TB monthly egress, all CX-line plans, only outgoing counts</dt>
+  <dd>Hetzner Cloud pricing page (<a href="https://www.hetzner.com/cloud" rel="noopener">hetzner.com/cloud</a>). Hetzner has announced a price adjustment effective April 1, 2026 — the €3.79 line moves up; the 20 TB stays.</dd>
+
+  <dt>62 Mbps sustained equivalent</dt>
+  <dd>20 TB ÷ 30 days ÷ 86,400 s × 8 bits/byte ≈ 61.7 Mbps. Burst above is fine; sitting at 200 Mbps for hours eats the quota.</dd>
+
+  <dt>coturn allocation cost and concurrency</dt>
+  <dd>coturn project (<a href="https://github.com/coturn/coturn" rel="noopener">github.com/coturn</a>) documents: "Per allocation, coturn uses a few KB of state and at least one file descriptor … the server can handle thousands simultaneous calls per CPU when the TURN protocol is used or tens of thousands calls when only STUN protocol is used."</dd>
+
+  <dt>~10–25% of WebRTC sessions need TURN on consumer networks</dt>
+  <dd>Empirical observation widely reported (webrtcHacks measurements, Twilio NetworkTraversal data). Corporate / symmetric-NAT / mobile-carrier audiences push this to 50%+.</dd>
+
+  <dt>Node.js <code>ws</code> idle WebSocket density</dt>
+  <dd>20k–50k idle WebSockets on 4 GB RAM is the commonly cited figure across <code>ws</code> + <code>uWebSockets.js</code> benchmarks. Memory dominated by per-socket buffers, not connection state.</dd>
+
+  <dt>HMAC-SHA1 cost for TURN credential signing</dt>
+  <dd>Single-digit microseconds per signature on modern x86. 10k users × 1 request/hour ≈ 2.8 req/s — not measurable on any graph.</dd>
+
+  <dt>Hetzner egress overage pricing</dt>
+  <dd>€1/TB in EU/US regions, €7.40/TB in Singapore. Pay overage rather than upgrading a plan purely for bandwidth.</dd>
+
+  <dt>Bandwidth per session type</dt>
+  <dd>Text/CRDT (Yjs awareness + small ops): 1–5 kbps. Voice (Opus, single direction): 30–50 kbps. Video low-res: 200–500 kbps. Video HD: 1–2 Mbps. These are per-direction figures — relay cost is 2× per session.</dd>
+</dl>
+</section>
+
+<section id="upgrade">
+<h2>When to upgrade, and to what</h2>
+<table class="upgrade">
+  <thead><tr><th>Trigger</th><th>Move</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>Approaching 75% of 20 TB monthly traffic</td><td>Spin up a <em>second</em> CX22 as <code>turn2</code>, split DNS</td><td>2× bandwidth + redundancy. €7.58/mo total. The right move at any scale.</td></tr>
+    <tr><td>Sustained &gt; 50% CPU on coturn</td><td>CPX22 (dedicated AMD EPYC cores)</td><td>Shared vCPUs throttle under steady load; dedicated cores don't. €5.99/mo, same 20 TB.</td></tr>
+    <tr><td>Many media-heavy apps simultaneously</td><td>CX32 (4 vCPU / 8 GB)</td><td>CPU headroom for more parallel TURN streams. €6.80/mo, same 20 TB — so you still need plan #1 above if bandwidth grows.</td></tr>
+    <tr><td>One-off month exceeded by &lt; 25 TB</td><td>Pay the overage</td><td>€1/TB. A 25 TB month costs €5 extra; not worth migrating.</td></tr>
+  </tbody>
+</table>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p><span class="mark" aria-hidden="true">⌬</span> mesh-relay-capacity · v0.1 · MIT</p>
+    <p>A <a href="https://github.com/baditaflorin/rootless-computing" rel="noopener">rootless app</a> — no backend, no analytics, no tracking. The calculator runs entirely in your browser.</p>
+    <p><a href="https://github.com/baditaflorin/mesh-relay-capacity" rel="noopener">Source on GitHub</a> · <a href="https://badita.org" rel="author noopener">Author</a></p>
+  </div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
